@@ -148,16 +148,20 @@ let publicFetchAgent = null;
 let publicFetchAgentPromise = null;
 async function getPublicFetchAgent() {
   if (!publicFetchAgentPromise) {
-    // undici 用于为 Node 原生 fetch 提供按已校验 IP 建连的连接器；不可用时降级为普通 fetch
+    // fetch 与 Agent 必须来自同一份 npm undici，避免 dispatcher 与 Node 内置 fetch 的版本不兼容
     const undiciName = ['und', 'ici'].join('');
     publicFetchAgentPromise = import(undiciName)
-      .then(mod => mod.Agent || mod.default?.Agent || null)
+      .then(mod => {
+        const undiciFetch = mod.fetch || mod.default?.fetch;
+        const AgentCtor = mod.Agent || mod.default?.Agent;
+        return undiciFetch && AgentCtor ? { fetch: undiciFetch, AgentCtor } : null;
+      })
       .catch(() => null);
   }
-  const AgentCtor = await publicFetchAgentPromise;
-  if (!AgentCtor) return null;
-  if (!publicFetchAgent) publicFetchAgent = new AgentCtor({ connect: { lookup: pinnedLookup } });
-  return publicFetchAgent;
+  const undici = await publicFetchAgentPromise;
+  if (!undici) return null;
+  if (!publicFetchAgent) publicFetchAgent = new undici.AgentCtor({ connect: { lookup: pinnedLookup } });
+  return { fetch: undici.fetch, dispatcher: publicFetchAgent };
 }
 
 // 解析公网 http(s) 目标：主机字符串校验通过后解析全部 A/AAAA 并逐一校验为公网地址；
